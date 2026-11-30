@@ -45,6 +45,23 @@ from services.point_service import (
 from services.reward_redemption_service import (
     list_redemptions, list_rewards_for_athlete, redeem_reward,
 )
+from services.recruiter_service import (
+    list_recruiters,
+    get_recruiter_options,
+    get_recruiter_details,
+    add_recruiter,
+    edit_recruiter,
+    remove_recruiter,
+)
+
+from services.reward_service import (
+    list_rewards,
+    get_reward_options,
+    get_reward_details,
+    add_reward,
+    edit_reward,
+    remove_reward,
+)
 
 
 def show_result(success, message):
@@ -95,12 +112,21 @@ def main():
         st.sidebar.info("Create a profile under the page menu to log in.")
 
     section = st.sidebar.radio(
-        "Browse",
-        [
-            "Athletes", "Achievements", "Activities", "Workouts", "Points",
-            "Sports", "Sponsors", "Posts", "Reward Redemptions",
-        ],
-    )
+    "Browse",
+    [
+        "Athletes",
+        "Achievements",
+        "Activities",
+        "Workouts",
+        "Points",
+        "Sports",
+        "Sponsors",
+        "Recruiters",
+        "Posts",
+        "Rewards",
+        "Reward Redemptions",
+    ],
+)
 
     # Signing up is how a new user gets a profile, so it lives in the
     # sidebar (below the page menu), not on the Athletes page as
@@ -873,8 +899,7 @@ def main():
                 elif not confirm:
                     st.warning("Please confirm deletion.")
                 else:
-                    show_result(*remove_sponsor(sponsor_id))
-
+                    show_result(*remove_sponsor(sponsor_id))               
     elif section == "Posts":
         st.header("Posts")
 
@@ -959,6 +984,7 @@ def main():
         rewards = list_rewards_for_athlete(current_id)
         st.subheader("My Reward Eligibility")
         st.dataframe(rewards)
+
         st.caption(
             "Eligibility checks points, stock, and expiration. Submitting a "
             "request does not deduct points or reduce reward availability."
@@ -967,6 +993,7 @@ def main():
         eligible_rewards = [
             reward for reward in rewards if reward["IsEligible"]
         ]
+
         if eligible_rewards:
             reward_options = {
                 reward["RewardID"]: (
@@ -975,15 +1002,248 @@ def main():
                 )
                 for reward in eligible_rewards
             }
+
             with st.form("redeem_reward"):
                 reward_id = st.selectbox(
                     "Eligible reward",
                     options=list(reward_options),
                     format_func=lambda value: reward_options[value],
                 )
+
                 submitted = st.form_submit_button("Request Redemption")
 
             if submitted:
                 show_result(*redeem_reward(current_id, reward_id))
+
         else:
             st.info("You have no currently eligible rewards.")
+
+    elif section == "Recruiters":
+        st.header("Recruiters")
+
+        recruiters = list_recruiters()
+
+        if recruiters:
+            st.dataframe(recruiters, use_container_width=True)
+        else:
+            st.info("No recruiters found.")
+
+        st.subheader("Add Recruiter")
+
+        with st.form("add_recruiter"):
+            name = st.text_input("Name")
+            organization = st.text_input("Organization")
+            email = st.text_input("Email")
+
+            submitted = st.form_submit_button("Add Recruiter")
+
+        if submitted:
+            show_result(
+                *add_recruiter(
+                    name,
+                    organization,
+                    email,
+                )
+            )
+
+        st.subheader("Manage Recruiter")
+
+        recruiter_options = get_recruiter_options()
+
+        if recruiter_options:
+            recruiter_id = st.selectbox(
+                "Select recruiter",
+                options=list(recruiter_options),
+                format_func=lambda value: recruiter_options[value],
+            )
+
+            recruiter = get_recruiter_details(recruiter_id)
+
+            if recruiter:
+                with st.form("edit_recruiter"):
+                    name = st.text_input(
+                        "Name",
+                        value=recruiter["Name"],
+                    )
+
+                    organization = st.text_input(
+                        "Organization",
+                        value=recruiter["Organization"],
+                    )
+
+                    email = st.text_input(
+                        "Email",
+                        value=recruiter["Email"],
+                    )
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        update_submitted = st.form_submit_button(
+                            "Update Recruiter"
+                        )
+
+                    with col2:
+                        delete_submitted = st.form_submit_button(
+                            "Delete Recruiter"
+                        )
+
+                if update_submitted:
+                    show_result(
+                        *edit_recruiter(
+                            recruiter_id,
+                            name,
+                            organization,
+                            email,
+                        )
+                    )
+
+                if delete_submitted:
+                    show_result(
+                        *remove_recruiter(recruiter_id)
+                    )
+
+    elif section == "Rewards":
+        st.header("Rewards")
+
+        rewards = list_rewards()
+
+        if rewards:
+            st.dataframe(rewards, use_container_width=True)
+        else:
+            st.info("No rewards found.")
+
+        st.subheader("Add Reward")
+
+        sponsors = list_sponsors()
+
+        if sponsors:
+            sponsor_options = {
+                sponsor["SponsorID"]: sponsor["Company"]
+                for sponsor in sponsors
+            }
+
+            with st.form("add_reward"):
+                description = st.text_input("Description")
+
+                points_required = st.number_input(
+                    "Points Required",
+                    min_value=0,
+                    step=1,
+                )
+
+                availability = st.number_input(
+                    "Availability",
+                    min_value=0,
+                    step=1,
+                )
+
+                expiration_date = st.date_input(
+                    "Expiration Date"
+                )
+
+                sponsor_id = st.selectbox(
+                    "Sponsor",
+                    options=list(sponsor_options),
+                    format_func=lambda value: sponsor_options[value],
+                )
+
+                submitted = st.form_submit_button("Add Reward")
+
+            if submitted:
+                show_result(
+                    *add_reward(
+                        description,
+                        points_required,
+                        availability,
+                        expiration_date,
+                        sponsor_id,
+                    )
+                )
+
+        else:
+            st.warning("You need at least one sponsor before adding a reward.")
+
+        st.subheader("Manage Reward")
+
+        reward_options = get_reward_options()
+
+        if reward_options:
+            reward_id = st.selectbox(
+                "Select reward",
+                options=list(reward_options),
+                format_func=lambda value: reward_options[value],
+            )
+
+            reward = get_reward_details(reward_id)
+
+            if reward:
+                sponsors = list_sponsors()
+
+                sponsor_options = {
+                    sponsor["SponsorID"]: sponsor["Company"]
+                    for sponsor in sponsors
+                }
+
+                with st.form("edit_reward"):
+                    description = st.text_input(
+                        "Description",
+                        value=reward["Description"],
+                    )
+
+                    points_required = st.number_input(
+                        "Points Required",
+                        min_value=0,
+                        step=1,
+                        value=int(reward["PointsRequired"]),
+                    )
+
+                    availability = st.number_input(
+                        "Availability",
+                        min_value=0,
+                        step=1,
+                        value=int(reward["Availability"]),
+                    )
+
+                    expiration_date = st.date_input(
+                        "Expiration Date",
+                        value=reward["ExpirationDate"],
+                    )
+
+                    sponsor_id = st.selectbox(
+                        "Sponsor",
+                        options=list(sponsor_options),
+                        index=list(sponsor_options).index(
+                            reward["SponsorID"]
+                        ),
+                        format_func=lambda value: sponsor_options[value],
+                    )
+
+                    col1, col2 = st.columns(2)
+
+                    with col1:
+                        update_submitted = st.form_submit_button(
+                            "Update Reward"
+                        )
+
+                    with col2:
+                        delete_submitted = st.form_submit_button(
+                            "Delete Reward"
+                        )
+
+                if update_submitted:
+                    show_result(
+                        *edit_reward(
+                            reward_id,
+                            description,
+                            points_required,
+                            availability,
+                            expiration_date,
+                            sponsor_id,
+                        )
+                    )
+
+                if delete_submitted:
+                    show_result(
+                        *remove_reward(reward_id)
+                    )
