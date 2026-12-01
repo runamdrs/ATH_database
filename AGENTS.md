@@ -380,10 +380,33 @@ no athlete creates or deletes another. Content that belongs to an athlete
 
    The UI filtering is for convenience; this check is the actual rule.
 
-Tables that belong to nobody (`sport`, `sponsor`, and for now `recruiter`
-and `reward`) keep ordinary Add/Manage pages. Rosters are the one shared
-case: only the activity's organizer manages its participants, and a
-participant may remove themselves (leave).
+Tables that belong to nobody (`sport`, `sponsor`, `recruiter` and
+`reward`) are looked after by the **Management** account, the last entry in
+the "Logged in as" dropdown. It is built in, not an athlete: it has no row in
+any table, its dropdown value is the `MANAGEMENT` constant in `ui/ath.py`,
+and `main()` turns it into `is_manager = True` and `current_id = None`.
+
+- Everyone sees the table on these four pages, but only Management gets the
+  Add and Manage sections. For anyone else the page stops after the table
+  with `st.info("Only Management can add or change sports.")` and `return`.
+- Management owns no content, so every page that needs `current_id` tells it
+  to log in as an athlete instead, and the Athletes page has no profile to
+  manage.
+- This check lives in the UI only. Management is a role of the simulated
+  login, not an owner column, so there is no record for a service to check
+  against the way `check_owner()` does.
+
+The **Admin (full access)** account, the `ADMIN` constant, sits below
+Management and can do everything. It counts as a manager (`is_manager` is
+true), and it gets a second sidebar dropdown, **"Acting as"**, whose athlete
+becomes `current_id`. Every athlete page and every `check_owner()` then
+treats Admin as that athlete, so no service needs to know Admin exists. To
+change someone's records, Admin acts as them. Deleting the athlete it is
+acting as keeps Admin logged in and moves "Acting as" to the first athlete.
+
+Rosters are the one shared case among athlete content: only the activity's
+organizer manages its participants, and a participant may remove themselves
+(leave).
 
 ---
 

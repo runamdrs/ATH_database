@@ -167,6 +167,19 @@ def get_all_sponsors():
     )
 
 
+def get_all_rewards():
+    """Every reward with its sponsor's company name, cheapest first."""
+    return run_select(
+        """
+        SELECT r.RewardID, r.Description, s.Company AS Sponsor,
+               r.PointsRequired, r.Availability, r.ExpirationDate
+        FROM reward r
+        JOIN sponsor s ON s.SponsorID = r.SponsorID
+        ORDER BY r.PointsRequired, r.Description, r.RewardID
+        """
+    )
+
+
 def get_rewards_for_athlete(athlete_id):
     return run_select(
         """
@@ -431,6 +444,31 @@ def get_sponsor_by_id(sponsor_id):
         WHERE SponsorID = %s
         """,
         (sponsor_id,)
+    )
+    return rows[0] if rows else None
+
+
+def get_recruiter_by_id(recruiter_id):
+    rows = run_select(
+        """
+        SELECT RecruiterID, Name, Organization, Email
+        FROM recruiter
+        WHERE RecruiterID = %s
+        """,
+        (recruiter_id,)
+    )
+    return rows[0] if rows else None
+
+
+def get_reward_by_id(reward_id):
+    rows = run_select(
+        """
+        SELECT RewardID, SponsorID, Description, PointsRequired,
+               Availability, ExpirationDate
+        FROM reward
+        WHERE RewardID = %s
+        """,
+        (reward_id,)
     )
     return rows[0] if rows else None
 
@@ -722,6 +760,72 @@ def delete_sponsor(sponsor_id):
          """, (sponsor_id,)),
         ("reward", "DELETE FROM reward WHERE SponsorID = %s", (sponsor_id,)),
         ("sponsor", "DELETE FROM sponsor WHERE SponsorID = %s", (sponsor_id,)),
+    ])
+
+
+def insert_reward(sponsor_id, description, points_required, availability,
+                  expiration_date):
+    return run_write(
+        """
+        INSERT INTO reward
+            (SponsorID, Description, PointsRequired, Availability, ExpirationDate)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (sponsor_id, description, points_required, availability, expiration_date),
+    )
+
+
+def update_reward(reward_id, sponsor_id, description, points_required,
+                  availability, expiration_date):
+    return run_write(
+        """
+        UPDATE reward
+        SET SponsorID = %s, Description = %s, PointsRequired = %s,
+            Availability = %s, ExpirationDate = %s
+        WHERE RewardID = %s
+        """,
+        (sponsor_id, description, points_required, availability,
+         expiration_date, reward_id),
+    )
+
+
+def delete_reward(reward_id):
+    """Delete a reward along with its redemptions."""
+    return run_write_many([
+        ("reward_redemption", "DELETE FROM reward_redemption WHERE RewardID = %s",
+         (reward_id,)),
+        ("reward", "DELETE FROM reward WHERE RewardID = %s", (reward_id,)),
+    ])
+
+
+def insert_recruiter(name, organization, email):
+    return run_write(
+        """
+        INSERT INTO recruiter (Name, Organization, Email)
+        VALUES (%s, %s, %s)
+        """,
+        (name, organization, email),
+    )
+
+
+def update_recruiter(recruiter_id, name, organization, email):
+    return run_write(
+        """
+        UPDATE recruiter
+        SET Name = %s, Organization = %s, Email = %s
+        WHERE RecruiterID = %s
+        """,
+        (name, organization, email, recruiter_id),
+    )
+
+
+def delete_recruiter(recruiter_id):
+    """Delete a recruiter along with their interest in athletes
+    (recruiter_athlete)."""
+    return run_write_many([
+        ("recruiter_athlete", "DELETE FROM recruiter_athlete WHERE RecruiterID = %s",
+         (recruiter_id,)),
+        ("recruiter", "DELETE FROM recruiter WHERE RecruiterID = %s", (recruiter_id,)),
     ])
 
 
