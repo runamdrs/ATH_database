@@ -97,7 +97,7 @@ def add_comment(athlete_id, post_id, text):
         return False, error
 
     try:
-        insert_comment(post_id, athlete_id, text)
+        insert_comment(athlete_id, post_id, text)
     except mysql.connector.IntegrityError as e:
         if e.errno == 1452:  # foreign key violation
             return False, "That athlete or post no longer exists."

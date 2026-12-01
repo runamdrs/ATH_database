@@ -14,10 +14,13 @@ from services import delete_summary
 from services import point_service
 from services import post_service
 from services import recruiter_interest_service
+from services import recruiter_service
 from services import reward_redemption_service
+from services import reward_service
 from services import sponsor_service
 from services import sport_service
 from services import workout_service
+from ui.ath import ADMIN, MANAGEMENT
 
 
 class ServiceTests(unittest.TestCase):
@@ -616,6 +619,84 @@ class RecruiterInterestTests(unittest.TestCase):
         self.assertEqual(deleted, {"recruiter_athlete": 1})
 
 
+class RecruiterTests(unittest.TestCase):
+    def test_recruiter_validation_and_insert(self):
+        self.assertEqual(recruiter_service.add_recruiter("  ", "", "a@b.com"),
+                         (False, "Name is required."))
+        self.assertEqual(recruiter_service.add_recruiter("Sam", "", "sam"),
+                         (False, "Please enter a valid email address."))
+        with patch("services.recruiter_service.insert_recruiter") as insert:
+            result = recruiter_service.add_recruiter(" Sam ", "  ", " sam@x.com ")
+        self.assertEqual(result, (True, 'Added recruiter "Sam".'))
+        # Text is trimmed and an empty optional organization is stored as NULL.
+        insert.assert_called_once_with("Sam", None, "sam@x.com")
+
+    def test_duplicate_email_is_reported(self):
+        duplicate = mysql.connector.IntegrityError(msg="dup", errno=1062)
+        with patch("services.recruiter_service.insert_recruiter",
+                   side_effect=duplicate):
+            result = recruiter_service.add_recruiter("Sam", "", "sam@x.com")
+        self.assertEqual(result, (False, "A recruiter with that email already exists."))
+
+    def test_recruiter_edit_and_delete_report_missing_records(self):
+        with patch("services.recruiter_service.update_recruiter", return_value=0):
+            self.assertEqual(
+                recruiter_service.edit_recruiter(99, "Sam", "", "sam@x.com"),
+                (False, "No matching recruiter found."),
+            )
+        with patch("services.recruiter_service.delete_recruiter",
+                   return_value={"recruiter_athlete": 2, "recruiter": 1}):
+            self.assertEqual(
+                recruiter_service.remove_recruiter(1),
+                (True, "Deleted recruiter. Also deleted 2 recruiter links."),
+            )
+
+    def test_deleting_a_recruiter_removes_their_interest_first(self):
+        connection = RecordingConnection()
+        with patch("db.database.get_connection", return_value=connection):
+            database.delete_recruiter(4)
+        self.assertEqual(connection.tables(), ["recruiter_athlete", "recruiter"])
+        self.assertTrue(connection.committed)
+
+
+class RewardTests(unittest.TestCase):
+    def test_reward_validation_and_insert(self):
+        expires = datetime.date(2027, 1, 1)
+        self.assertEqual(reward_service.add_reward(None, "Bottle", 10, 2, expires),
+                         (False, "Please choose a sponsor."))
+        self.assertEqual(reward_service.add_reward(1, "  ", 10, 2, expires),
+                         (False, "Description is required."))
+        self.assertEqual(reward_service.add_reward(1, "Bottle", -1, 2, expires),
+                         (False, "Points required must be 0 or more."))
+        with patch("services.reward_service.insert_reward") as insert:
+            result = reward_service.add_reward(1, " Bottle ", 10, 2, expires)
+        self.assertEqual(result, (True, 'Added reward "Bottle".'))
+        insert.assert_called_once_with(1, "Bottle", 10, 2, expires)
+
+    def test_reward_for_a_deleted_sponsor_is_reported(self):
+        missing = mysql.connector.IntegrityError(msg="fk", errno=1452)
+        with patch("services.reward_service.update_reward", side_effect=missing):
+            result = reward_service.edit_reward(1, 99, "Bottle", 10, 2, None)
+        self.assertEqual(result, (False, "That sponsor no longer exists."))
+
+    def test_reward_delete_lists_its_redemptions(self):
+        with patch("services.reward_service.delete_reward",
+                   return_value={"reward_redemption": 3, "reward": 1}):
+            self.assertEqual(reward_service.remove_reward(1),
+                             (True, "Deleted reward. Also deleted 3 redemptions."))
+        with patch("services.reward_service.delete_reward",
+                   return_value={"reward_redemption": 0, "reward": 0}):
+            self.assertEqual(reward_service.remove_reward(99),
+                             (False, "No matching reward found."))
+
+    def test_deleting_a_reward_removes_redemptions_first(self):
+        connection = RecordingConnection()
+        with patch("db.database.get_connection", return_value=connection):
+            database.delete_reward(4)
+        self.assertEqual(connection.tables(), ["reward_redemption", "reward"])
+        self.assertTrue(connection.committed)
+
+
 class PointTests(unittest.TestCase):
     def test_point_validation_and_insert(self):
         today = datetime.date(2026, 11, 23)
@@ -815,6 +896,13 @@ class StreamlitPageTests(unittest.TestCase):
             patch("services.post_service.get_all_posts", return_value=[post]),
             patch("services.recruiter_interest_service.get_all_recruiters",
                   return_value=[recruiter]),
+            patch("services.recruiter_service.get_all_recruiters",
+                  return_value=[recruiter]),
+            patch("services.recruiter_service.get_recruiter_by_id",
+                  return_value=recruiter),
+            patch("services.reward_service.get_all_rewards", return_value=[reward]),
+            patch("services.reward_service.get_reward_by_id",
+                  return_value=dict(reward, SponsorID=1)),
             patch("services.recruiter_interest_service.get_interest_for_athlete",
                   return_value=[interest]),
             patch("services.recruiter_interest_service.get_recruiter_interest",
@@ -864,7 +952,8 @@ class StreamlitPageTests(unittest.TestCase):
 
             for section in (
                 "Achievements", "Activities", "Workouts", "Points",
-                "Sports", "Sponsors", "Posts", "Reward Redemptions",
+                "Sports", "Sponsors", "Recruiters", "Rewards", "Posts",
+                "Reward Redemptions",
             ):
                 app.sidebar.radio[0].set_value(section).run()
                 self.assertEqual(
@@ -874,12 +963,19 @@ class StreamlitPageTests(unittest.TestCase):
 
             # Every page offers the same Update/Delete choice, and picking
             # Delete must show a confirmation instead of deleting at once.
-            for section, radio_key in (
-                ("Athletes", "athlete_mode"), ("Workouts", "workout_mode"),
-                ("Sports", "sport_mode"), ("Sponsors", "sponsor_mode"),
-                ("Points", "point_mode"), ("Posts", "comment_mode"),
-                ("Activities", "participant_mode"), ("Athletes", "interest_mode"),
+            # The shared pages are managed by Management, the rest by
+            # athlete 1.
+            for login, section, radio_key in (
+                (1, "Athletes", "athlete_mode"), (1, "Workouts", "workout_mode"),
+                (MANAGEMENT, "Sports", "sport_mode"),
+                (MANAGEMENT, "Sponsors", "sponsor_mode"),
+                (MANAGEMENT, "Recruiters", "recruiter_mode"),
+                (MANAGEMENT, "Rewards", "reward_mode"),
+                (1, "Points", "point_mode"), (1, "Posts", "comment_mode"),
+                (1, "Activities", "participant_mode"),
+                (1, "Athletes", "interest_mode"),
             ):
+                app.selectbox(key="current_athlete_id").set_value(login).run()
                 app.sidebar.radio[0].set_value(section).run()
                 app.radio(key=radio_key).set_value("Delete").run()
                 self.assertEqual(
@@ -890,6 +986,41 @@ class StreamlitPageTests(unittest.TestCase):
                     any("Confirm deletion" in box.label for box in app.checkbox),
                     f"{section} delete mode has no confirmation checkbox",
                 )
+
+            # Athletes can see the shared tables but not change them.
+            app.selectbox(key="current_athlete_id").set_value(1).run()
+            for section, things in (
+                ("Sports", "sports"), ("Sponsors", "sponsors"),
+                ("Recruiters", "recruiters"), ("Rewards", "rewards"),
+            ):
+                app.sidebar.radio[0].set_value(section).run()
+                self.assertEqual(len(app.exception), 0)
+                self.assertEqual(len(app.dataframe), 1, f"{section} has no table")
+                self.assertEqual(len(app.main.radio), 0,
+                                 f"{section} offers Update/Delete to an athlete")
+                self.assertIn(f"Only Management can add or change {things}.",
+                              [info.value for info in app.info])
+
+            # Management owns no content, so athlete pages send it away.
+            app.selectbox(key="current_athlete_id").set_value(MANAGEMENT).run()
+            app.sidebar.radio[0].set_value("Workouts").run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertIn("Log in as an athlete", app.info[0].value)
+
+            # Admin manages the shared pages like Management, and acts as
+            # whichever athlete it picks everywhere else.
+            app.selectbox(key="current_athlete_id").set_value(ADMIN).run()
+            app.sidebar.radio[0].set_value("Recruiters").run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.main.radio), 1)
+            app.sidebar.radio[0].set_value("Workouts").run()
+            self.assertEqual(app.selectbox(key="manage_workout_id").options,
+                             ["2026-11-16 - Run (Test Athlete)"])
+            app.selectbox(key="admin_acting_as_id").set_value(2).run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertIn("You have no workouts yet.",
+                          [info.value for info in app.info])
+            app.selectbox(key="current_athlete_id").set_value(1).run()
 
             # Simulated login: logged in as athlete 1, their workout is
             # offered; switch to athlete 2 and there is nothing to manage.

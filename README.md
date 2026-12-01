@@ -55,6 +55,16 @@ switching profiles changes what you can edit or delete. To create a new
 user, open **New here? Create a profile** under the Browse menu; the new athlete
 is logged in straight away. You can edit or delete only your own profile.
 
+The last entry in the dropdown, **Management**, is a built-in account for
+running the site. It is the only one that can add, edit and delete sports,
+sponsors, recruiters and rewards; athletes can only view those lists.
+Management has no athlete profile, so it cannot post, log workouts or use
+the other athlete pages.
+
+**Admin (full access)**, below Management, can do everything. It manages
+the shared lists like Management, and its **Acting as** dropdown lets it
+step into any athlete's account to add, edit or delete their records.
+
 ### Pages
 
 | Page | What you can do |
@@ -64,8 +74,10 @@ is logged in straight away. You can edit or delete only your own profile.
 | Activities | search and filter by sport; organize activities; join one; organizers manage the roster and award points for attendance |
 | Workouts | log, edit and delete your workouts |
 | Points | your Activity Points history; add, edit and delete your points records |
-| Sports | the sports list (shared, not owned by anyone) |
-| Sponsors | the sponsor list (shared, not owned by anyone) |
+| Sports | the sports list; Management adds, edits and deletes sports |
+| Sponsors | the sponsor list; Management adds, edits and deletes sponsors |
+| Recruiters | the recruiter list; Management adds, edits and deletes recruiters |
+| Rewards | the sponsor rewards; Management adds, edits and deletes rewards |
 | Posts | post as yourself; comment on any post; edit and delete your comments |
 | Reward Redemptions | see which rewards your points qualify you for and request one |
 

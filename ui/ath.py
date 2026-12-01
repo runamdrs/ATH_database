@@ -29,9 +29,17 @@ from services.sponsor_service import (
     add_sponsor, edit_sponsor, remove_sponsor,
 )
 from services.recruiter_interest_service import (
-    list_interest_for_athlete, get_recruiter_options, get_interest_options,
+    list_interest_for_athlete, get_interest_options,
     get_interest_details, express_interest, edit_interest, remove_interest,
     INTEREST_STATUSES,
+)
+from services.recruiter_service import (
+    list_recruiters, get_recruiter_options, get_recruiter_details,
+    add_recruiter, edit_recruiter, remove_recruiter,
+)
+from services.reward_service import (
+    list_rewards, get_reward_options, get_reward_details,
+    add_reward, edit_reward, remove_reward,
 )
 from services.post_service import (
     list_posts, get_post_options, list_comments, add_post,
@@ -45,23 +53,11 @@ from services.point_service import (
 from services.reward_redemption_service import (
     list_redemptions, list_rewards_for_athlete, redeem_reward,
 )
-from services.recruiter_service import (
-    list_recruiters,
-    get_recruiter_options,
-    get_recruiter_details,
-    add_recruiter,
-    edit_recruiter,
-    remove_recruiter,
-)
 
-from services.reward_service import (
-    list_rewards,
-    get_reward_options,
-    get_reward_details,
-    add_reward,
-    edit_reward,
-    remove_reward,
-)
+
+# The "Logged in as" values for the two built-in accounts (see main()).
+MANAGEMENT = "management"
+ADMIN = "admin"
 
 
 def show_result(success, message):
@@ -97,36 +93,53 @@ def main():
         st.session_state["current_athlete_id"] = st.session_state.pop("login_as")
     # After deleting their own account the user is logged out, and the
     # dropdown falls back to the first athlete in the list.
+    # Admin stays Admin and only loses the athlete it was acting as.
     if st.session_state.pop("logged_out", False):
-        st.session_state.pop("current_athlete_id", None)
+        if st.session_state.get("current_athlete_id") == ADMIN:
+            st.session_state.pop("admin_acting_as_id", None)
+        else:
+            st.session_state.pop("current_athlete_id", None)
 
-    if athlete_options:
+    # Management is a built-in account, not an athlete: it has no row in
+    # the athlete table, so it gets a key no AthleteID can equal. It goes
+    # last so that the dropdown still starts on an athlete.
+    login_options = dict(athlete_options)
+    login_options[MANAGEMENT] = "Management"
+    login_options[ADMIN] = "Admin (full access)"
+    login = st.sidebar.selectbox(
+        "Logged in as",
+        options=list(login_options),
+        format_func=lambda login: login_options[login],
+        key="current_athlete_id",
+    )
+    # is_manager is what opens the Add/Manage sections of the shared
+    # pages, and Admin can do everything Management can.
+    is_manager = login in (MANAGEMENT, ADMIN)
+    if login == ADMIN and athlete_options:
+        # Admin can also do anything any athlete can, by acting as them:
+        # the athlete picked here becomes current_id, so every page and
+        # every ownership check treats Admin as that athlete.
         current_id = st.sidebar.selectbox(
-            "Logged in as",
+            "Acting as",
             options=list(athlete_options),
             format_func=lambda athlete_id: athlete_options[athlete_id],
-            key="current_athlete_id",
+            key="admin_acting_as_id",
         )
+    elif is_manager:
+        current_id = None      # Management owns no content
     else:
-        current_id = None
+        current_id = login
+    if not athlete_options:
         st.sidebar.info("Create a profile under the page menu to log in.")
 
     section = st.sidebar.radio(
-    "Browse",
-    [
-        "Athletes",
-        "Achievements",
-        "Activities",
-        "Workouts",
-        "Points",
-        "Sports",
-        "Sponsors",
-        "Recruiters",
-        "Posts",
-        "Rewards",
-        "Reward Redemptions",
-    ],
-)
+        "Browse",
+        [
+            "Athletes", "Achievements", "Activities", "Workouts", "Points",
+            "Sports", "Sponsors", "Recruiters", "Rewards", "Posts",
+            "Reward Redemptions",
+        ],
+    )
 
     # Signing up is how a new user gets a profile, so it lives in the
     # sidebar (below the page menu), not on the Athletes page as
@@ -163,8 +176,14 @@ def main():
 
     # Every page except these belongs to a user, so without anyone to
     # log in as there is nothing to show (and no content can exist yet).
-    if current_id is None and section not in ("Athletes", "Sports", "Sponsors"):
-        st.info("Log in from the sidebar first: create a profile there to start.")
+    if current_id is None and section not in (
+        "Athletes", "Sports", "Sponsors", "Recruiters", "Rewards",
+    ):
+        if is_manager:
+            st.info("Management looks after Sports, Sponsors, Recruiters and "
+                    "Rewards. Log in as an athlete to use this page.")
+        else:
+            st.info("Log in from the sidebar first: create a profile there to start.")
         return
 
     if section == "Athletes":
@@ -184,7 +203,9 @@ def main():
         # The radio sits outside the form so the form re-renders when it changes.
         mode = st.radio("Action", ["Update", "Delete"], horizontal=True, key="athlete_mode")
 
-        if current_id is None:
+        if is_manager and current_id is None:
+            st.info("The Management account has no athlete profile.")
+        elif current_id is None:
             st.info("No athletes available.")
         else:
             # Users may only change their own profile, so there is no
@@ -790,6 +811,11 @@ def main():
 
         st.dataframe(list_sports())
 
+        # Sports belong to nobody, so only Management adds or changes them.
+        if not is_manager:
+            st.info("Only Management can add or change sports.")
+            return
+
         st.subheader("Add a Sport")
         with st.form("add_sport"):
             name = st.text_input("Sport name")
@@ -842,6 +868,11 @@ def main():
         st.header("Sponsors")
 
         st.dataframe(list_sponsors())
+
+        # Sponsors belong to nobody, so only Management adds or changes them.
+        if not is_manager:
+            st.info("Only Management can add or change sponsors.")
+            return
 
         st.subheader("Add a Sponsor")
         with st.form("add_sponsor"):
@@ -899,7 +930,171 @@ def main():
                 elif not confirm:
                     st.warning("Please confirm deletion.")
                 else:
-                    show_result(*remove_sponsor(sponsor_id))               
+                    show_result(*remove_sponsor(sponsor_id))
+
+    elif section == "Recruiters":
+        st.header("Recruiters")
+
+        st.dataframe(list_recruiters())
+
+        # Recruiters belong to nobody, so only Management adds or changes them.
+        if not is_manager:
+            st.info("Only Management can add or change recruiters.")
+            return
+
+        st.subheader("Add a Recruiter")
+        with st.form("add_recruiter"):
+            name = st.text_input("Name")
+            organization = st.text_input("Organization (optional)")
+            email = st.text_input("Email")
+            submitted = st.form_submit_button("Add Recruiter")
+
+        if submitted:
+            show_result(*add_recruiter(name, organization, email))
+
+        st.subheader("Manage Recruiters")
+        # The radio sits outside the form so the form re-renders when it changes.
+        mode = st.radio("Action", ["Update", "Delete"], horizontal=True,
+                        key="recruiter_mode")
+        recruiter_options = get_recruiter_options()   # {RecruiterID: "Sam (Org)"}
+
+        if not recruiter_options:
+            st.info("No recruiters available.")
+        else:
+            recruiter_id = st.selectbox(
+                "Recruiter",
+                options=list(recruiter_options),
+                format_func=lambda recruiter_id: recruiter_options[recruiter_id],
+                key="manage_recruiter_id",
+            )
+            current = get_recruiter_details(recruiter_id)
+
+            with st.form("manage_recruiter"):
+                if mode == "Update":
+                    # The ID in each key gives every recruiter fresh, pre-filled widgets.
+                    new_name = st.text_input("Name", value=current["Name"],
+                                             key=f"recruiter_name_{recruiter_id}")
+                    new_organization = st.text_input(
+                        "Organization (optional)",
+                        value=current["Organization"] or "",
+                        key=f"recruiter_organization_{recruiter_id}")
+                    new_email = st.text_input("Email", value=current["Email"],
+                                              key=f"recruiter_email_{recruiter_id}")
+                else:
+                    st.warning(
+                        "Deleting this recruiter also deletes their interest "
+                        "in athletes."
+                    )
+                    confirm = st.checkbox("Confirm deletion")
+                submitted = st.form_submit_button(mode)
+
+            if submitted:
+                if mode == "Update":
+                    show_result(*edit_recruiter(
+                        recruiter_id, new_name, new_organization, new_email,
+                    ))
+                elif not confirm:
+                    st.warning("Please confirm deletion.")
+                else:
+                    show_result(*remove_recruiter(recruiter_id))
+
+    elif section == "Rewards":
+        st.header("Rewards")
+
+        st.dataframe(list_rewards())
+
+        # Rewards belong to nobody, so only Management adds or changes them.
+        if not is_manager:
+            st.info("Only Management can add or change rewards.")
+            return
+
+        sponsor_options = get_sponsor_options()   # {SponsorID: "Peak Performance"}
+
+        st.subheader("Add a Reward")
+        if not sponsor_options:
+            st.info("Add a sponsor first: every reward belongs to one.")
+        else:
+            with st.form("add_reward"):
+                sponsor_id = st.selectbox(
+                    "Sponsor",
+                    options=list(sponsor_options),
+                    format_func=lambda sponsor_id: sponsor_options[sponsor_id],
+                )
+                description = st.text_input("Description")
+                points_required = st.number_input("Points required", min_value=0,
+                                                  step=1)
+                availability = st.number_input("Availability", min_value=0, step=1)
+                expiration_date = st.date_input("Expiration date")
+                submitted = st.form_submit_button("Add Reward")
+
+            if submitted:
+                show_result(*add_reward(
+                    sponsor_id, description, points_required, availability,
+                    expiration_date,
+                ))
+
+        st.subheader("Manage Rewards")
+        # The radio sits outside the form so the form re-renders when it changes.
+        mode = st.radio("Action", ["Update", "Delete"], horizontal=True,
+                        key="reward_mode")
+        reward_options = get_reward_options()   # {RewardID: "Water bottle (10 points)"}
+
+        if not reward_options:
+            st.info("No rewards available.")
+        else:
+            reward_id = st.selectbox(
+                "Reward",
+                options=list(reward_options),
+                format_func=lambda reward_id: reward_options[reward_id],
+                key="manage_reward_id",
+            )
+            current = get_reward_details(reward_id)
+
+            with st.form("manage_reward"):
+                if mode == "Update":
+                    # The ID in each key gives every reward fresh, pre-filled widgets.
+                    sponsor_ids = list(sponsor_options)
+                    new_sponsor_id = st.selectbox(
+                        "Sponsor",
+                        options=sponsor_ids,
+                        index=sponsor_ids.index(current["SponsorID"]),
+                        format_func=lambda sponsor_id: sponsor_options[sponsor_id],
+                        key=f"reward_sponsor_{reward_id}",
+                    )
+                    new_description = st.text_input(
+                        "Description", value=current["Description"],
+                        key=f"reward_description_{reward_id}")
+                    new_points_required = st.number_input(
+                        "Points required", min_value=0, step=1,
+                        value=current["PointsRequired"],
+                        key=f"reward_points_{reward_id}")
+                    # Availability may be NULL in the table; show that as 0.
+                    new_availability = st.number_input(
+                        "Availability", min_value=0, step=1,
+                        value=current["Availability"] or 0,
+                        key=f"reward_availability_{reward_id}")
+                    new_expiration_date = st.date_input(
+                        "Expiration date", value=current["ExpirationDate"],
+                        key=f"reward_expiration_{reward_id}")
+                else:
+                    st.warning(
+                        "Deleting this reward also deletes its redemptions."
+                    )
+                    confirm = st.checkbox("Confirm deletion")
+                submitted = st.form_submit_button(mode)
+
+            if submitted:
+                if mode == "Update":
+                    show_result(*edit_reward(
+                        reward_id, new_sponsor_id, new_description,
+                        new_points_required, new_availability,
+                        new_expiration_date,
+                    ))
+                elif not confirm:
+                    st.warning("Please confirm deletion.")
+                else:
+                    show_result(*remove_reward(reward_id))
+
     elif section == "Posts":
         st.header("Posts")
 
@@ -984,7 +1179,6 @@ def main():
         rewards = list_rewards_for_athlete(current_id)
         st.subheader("My Reward Eligibility")
         st.dataframe(rewards)
-
         st.caption(
             "Eligibility checks points, stock, and expiration. Submitting a "
             "request does not deduct points or reduce reward availability."
@@ -993,7 +1187,6 @@ def main():
         eligible_rewards = [
             reward for reward in rewards if reward["IsEligible"]
         ]
-
         if eligible_rewards:
             reward_options = {
                 reward["RewardID"]: (
@@ -1002,248 +1195,15 @@ def main():
                 )
                 for reward in eligible_rewards
             }
-
             with st.form("redeem_reward"):
                 reward_id = st.selectbox(
                     "Eligible reward",
                     options=list(reward_options),
                     format_func=lambda value: reward_options[value],
                 )
-
                 submitted = st.form_submit_button("Request Redemption")
 
             if submitted:
                 show_result(*redeem_reward(current_id, reward_id))
-
         else:
             st.info("You have no currently eligible rewards.")
-
-    elif section == "Recruiters":
-        st.header("Recruiters")
-
-        recruiters = list_recruiters()
-
-        if recruiters:
-            st.dataframe(recruiters, use_container_width=True)
-        else:
-            st.info("No recruiters found.")
-
-        st.subheader("Add Recruiter")
-
-        with st.form("add_recruiter"):
-            name = st.text_input("Name")
-            organization = st.text_input("Organization")
-            email = st.text_input("Email")
-
-            submitted = st.form_submit_button("Add Recruiter")
-
-        if submitted:
-            show_result(
-                *add_recruiter(
-                    name,
-                    organization,
-                    email,
-                )
-            )
-
-        st.subheader("Manage Recruiter")
-
-        recruiter_options = get_recruiter_options()
-
-        if recruiter_options:
-            recruiter_id = st.selectbox(
-                "Select recruiter",
-                options=list(recruiter_options),
-                format_func=lambda value: recruiter_options[value],
-            )
-
-            recruiter = get_recruiter_details(recruiter_id)
-
-            if recruiter:
-                with st.form("edit_recruiter"):
-                    name = st.text_input(
-                        "Name",
-                        value=recruiter["Name"],
-                    )
-
-                    organization = st.text_input(
-                        "Organization",
-                        value=recruiter["Organization"],
-                    )
-
-                    email = st.text_input(
-                        "Email",
-                        value=recruiter["Email"],
-                    )
-
-                    col1, col2 = st.columns(2)
-
-                    with col1:
-                        update_submitted = st.form_submit_button(
-                            "Update Recruiter"
-                        )
-
-                    with col2:
-                        delete_submitted = st.form_submit_button(
-                            "Delete Recruiter"
-                        )
-
-                if update_submitted:
-                    show_result(
-                        *edit_recruiter(
-                            recruiter_id,
-                            name,
-                            organization,
-                            email,
-                        )
-                    )
-
-                if delete_submitted:
-                    show_result(
-                        *remove_recruiter(recruiter_id)
-                    )
-
-    elif section == "Rewards":
-        st.header("Rewards")
-
-        rewards = list_rewards()
-
-        if rewards:
-            st.dataframe(rewards, use_container_width=True)
-        else:
-            st.info("No rewards found.")
-
-        st.subheader("Add Reward")
-
-        sponsors = list_sponsors()
-
-        if sponsors:
-            sponsor_options = {
-                sponsor["SponsorID"]: sponsor["Company"]
-                for sponsor in sponsors
-            }
-
-            with st.form("add_reward"):
-                description = st.text_input("Description")
-
-                points_required = st.number_input(
-                    "Points Required",
-                    min_value=0,
-                    step=1,
-                )
-
-                availability = st.number_input(
-                    "Availability",
-                    min_value=0,
-                    step=1,
-                )
-
-                expiration_date = st.date_input(
-                    "Expiration Date"
-                )
-
-                sponsor_id = st.selectbox(
-                    "Sponsor",
-                    options=list(sponsor_options),
-                    format_func=lambda value: sponsor_options[value],
-                )
-
-                submitted = st.form_submit_button("Add Reward")
-
-            if submitted:
-                show_result(
-                    *add_reward(
-                        description,
-                        points_required,
-                        availability,
-                        expiration_date,
-                        sponsor_id,
-                    )
-                )
-
-        else:
-            st.warning("You need at least one sponsor before adding a reward.")
-
-        st.subheader("Manage Reward")
-
-        reward_options = get_reward_options()
-
-        if reward_options:
-            reward_id = st.selectbox(
-                "Select reward",
-                options=list(reward_options),
-                format_func=lambda value: reward_options[value],
-            )
-
-            reward = get_reward_details(reward_id)
-
-            if reward:
-                sponsors = list_sponsors()
-
-                sponsor_options = {
-                    sponsor["SponsorID"]: sponsor["Company"]
-                    for sponsor in sponsors
-                }
-
-                with st.form("edit_reward"):
-                    description = st.text_input(
-                        "Description",
-                        value=reward["Description"],
-                    )
-
-                    points_required = st.number_input(
-                        "Points Required",
-                        min_value=0,
-                        step=1,
-                        value=int(reward["PointsRequired"]),
-                    )
-
-                    availability = st.number_input(
-                        "Availability",
-                        min_value=0,
-                        step=1,
-                        value=int(reward["Availability"]),
-                    )
-
-                    expiration_date = st.date_input(
-                        "Expiration Date",
-                        value=reward["ExpirationDate"],
-                    )
-
-                    sponsor_id = st.selectbox(
-                        "Sponsor",
-                        options=list(sponsor_options),
-                        index=list(sponsor_options).index(
-                            reward["SponsorID"]
-                        ),
-                        format_func=lambda value: sponsor_options[value],
-                    )
-
-                    col1, col2 = st.columns(2)
-
-                    with col1:
-                        update_submitted = st.form_submit_button(
-                            "Update Reward"
-                        )
-
-                    with col2:
-                        delete_submitted = st.form_submit_button(
-                            "Delete Reward"
-                        )
-
-                if update_submitted:
-                    show_result(
-                        *edit_reward(
-                            reward_id,
-                            description,
-                            points_required,
-                            availability,
-                            expiration_date,
-                            sponsor_id,
-                        )
-                    )
-
-                if delete_submitted:
-                    show_result(
-                        *remove_reward(reward_id)
-                    )
