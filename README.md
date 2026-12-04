@@ -55,8 +55,7 @@ On macOS or Linux:
 cp .streamlit/secrets.example.toml .streamlit/secrets.toml
 ```
 
-`secrets.toml` is gitignored. Never put a host, user or password in source
-code or in a commit.
+`secrets.toml` is gitignored, so your password is never committed.
 
 ## Running
 
@@ -134,6 +133,5 @@ sql/                        the script that creates and populates the database
 tests/                      the test suite
 ```
 
-Three layers, strictly: the UI never writes SQL, the services never open a
-connection, and `db/database.py` is the only file that talks to MySQL. Imports
-name their package — `from db.database import ...`, `from services.x import ...`.
+The UI never writes SQL and the services never open a connection:
+`db/database.py` is the only file that talks to MySQL.
