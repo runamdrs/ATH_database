@@ -16,28 +16,10 @@ say that you are departing from this file and why.
 
 ## 0. Making your assistant read this
 
-The rules live in **this file**. Every other file listed below is a three-line
-pointer to it, so that whichever tool a teammate uses picks the rules up by
-itself. Keep it that way: add rules here only, so the pointers can never
-disagree with the rules.
-
-| Tool | File it reads automatically |
-|---|---|
-| Codex CLI, Zed, Amp, most newer agents | `AGENTS.md` (this file) |
-| Claude Code | `CLAUDE.md` |
-| Cursor | `.cursor/rules/ath-house-style.mdc` (older versions: `.cursorrules`) |
-| GitHub Copilot in VS Code / Visual Studio | `.github/copilot-instructions.md` |
-| Gemini CLI / Gemini Code Assist | `GEMINI.md` |
-| Windsurf | `.windsurfrules` |
-| Cline / Roo Code | `.clinerules` |
-| JetBrains Junie | `.junie/guidelines.md` |
-| ChatGPT, Claude, Gemini in a browser | nothing automatic — paste this whole file into the chat before asking for code |
-
-If your tool is not in the table, look in its documentation for "project
-rules", "custom instructions" or "context files", point it at `AGENTS.md`, and
-add the pointer file to the repo so the next person does not have to. These
-filenames change as the tools are updated, so check your own tool's docs
-rather than trusting this table.
+Tools that read `AGENTS.md` automatically (Codex CLI, Zed, Amp and most newer
+agents) pick these rules up by themselves. For any other tool, point it at
+this file in its "project rules" or "custom instructions" setting, or paste
+the whole file into the chat before asking for code.
 
 Whatever you use: after it has read this, ask it to summarise the delete rule
 in §3 and the page layout in §7 back to you. If it cannot, it did not load the
