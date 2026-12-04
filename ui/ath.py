@@ -265,20 +265,17 @@ def main():
                         st.session_state["logged_out"] = True
                     show_result(success, message)
 
-        st.subheader("Recruiter Interest")
+        st.subheader("My Recruiter Interest")
         recruiter_options = get_recruiter_options()   # {RecruiterID: "Name (Org)"}
 
-        if not athlete_options or not recruiter_options:
-            st.info("Recruiter interest needs at least one athlete and one recruiter.")
+        # Recruiter interest belongs to the athlete it is about, so this
+        # section is the current user's own, like every other owned record.
+        if current_id is None:
+            st.info("The Management account has no athlete profile.")
+        elif not recruiter_options:
+            st.info("Recruiter interest needs at least one recruiter.")
         else:
-            # Outside the forms so the list and both forms follow the athlete.
-            interest_athlete_id = st.selectbox(
-                "Athlete",
-                options=list(athlete_options),
-                format_func=lambda athlete_id: athlete_options[athlete_id],
-                key="interest_athlete_id",
-            )
-            st.dataframe(list_interest_for_athlete(interest_athlete_id))
+            st.dataframe(list_interest_for_athlete(current_id))
 
             # A new interest always starts as "Interested", dated today, so
             # only the recruiter and the notes are asked for.
@@ -292,13 +289,14 @@ def main():
                 submitted = st.form_submit_button("Express Interest")
 
             if submitted:
-                show_result(*express_interest(recruiter_id, interest_athlete_id, notes))
+                show_result(*express_interest(recruiter_id, current_id, notes))
 
-            st.subheader("Manage Recruiter Interest")
+            st.subheader("Manage My Recruiter Interest")
             # The radio sits outside the form so the form re-renders when it changes.
             mode = st.radio("Action", ["Update", "Delete"], horizontal=True,
                             key="interest_mode")
-            interest_options = get_interest_options(interest_athlete_id)
+            # Only the recruiters interested in the logged-in athlete.
+            interest_options = get_interest_options(current_id)
 
             if not interest_options:
                 st.info("No recruiter has shown interest in this athlete yet.")
@@ -309,12 +307,12 @@ def main():
                     format_func=lambda recruiter_id: interest_options[recruiter_id],
                     key="manage_interest_recruiter_id",
                 )
-                current = get_interest_details(interest_recruiter_id, interest_athlete_id)
+                current = get_interest_details(interest_recruiter_id, current_id)
 
                 with st.form("manage_interest"):
                     if mode == "Update":
                         # Both IDs in the key give every interest fresh, pre-filled widgets.
-                        widget_id = f"{interest_recruiter_id}_{interest_athlete_id}"
+                        widget_id = f"{interest_recruiter_id}_{current_id}"
                         new_status = st.selectbox(
                             "Status",
                             INTEREST_STATUSES,
@@ -333,14 +331,14 @@ def main():
                 if submitted:
                     if mode == "Update":
                         show_result(*edit_interest(
-                            interest_recruiter_id, interest_athlete_id,
+                            interest_recruiter_id, current_id,
                             new_status, new_notes,
                         ))
                     elif not confirm:
                         st.warning("Please confirm deletion.")
                     else:
                         show_result(*remove_interest(
-                            interest_recruiter_id, interest_athlete_id,
+                            interest_recruiter_id, current_id,
                         ))
 
     elif section == "Achievements":
