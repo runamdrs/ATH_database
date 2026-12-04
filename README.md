@@ -19,6 +19,12 @@ server where you want a fresh copy:
 mysql -u root -p < sql\ath_schema_and_data.sql
 ```
 
+On macOS or Linux:
+
+```bash
+mysql -u root -p < sql/ath_schema_and_data.sql
+```
+
 (In MySQL Workbench: *File → Open SQL Script*, pick the file, then run it.)
 
 **2. Install the Python packages** into a virtual environment:
@@ -28,11 +34,25 @@ py -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-**3. Add your database login.** Copy the secrets template and fill in your
-own MySQL password:
+On macOS or Linux:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+**3. Add your database login.** Copy the secrets template, then open the
+copy and fill in your own MySQL password (and change `db_user`, `db_host` or
+`db_port` if yours differ from the defaults):
 
 ```powershell
 copy .streamlit\secrets.example.toml .streamlit\secrets.toml
+```
+
+On macOS or Linux:
+
+```bash
+cp .streamlit/secrets.example.toml .streamlit/secrets.toml
 ```
 
 `secrets.toml` is gitignored. Never put a host, user or password in source
@@ -40,8 +60,16 @@ code or in a commit.
 
 ## Running
 
+From the project folder:
+
 ```powershell
 .venv\Scripts\python.exe -m streamlit run app.py
+```
+
+On macOS or Linux:
+
+```bash
+.venv/bin/python -m streamlit run app.py
 ```
 
 The app opens at http://localhost:8501.
@@ -55,13 +83,13 @@ switching profiles changes what you can edit or delete. To create a new
 user, open **New here? Create a profile** under the Browse menu; the new athlete
 is logged in straight away. You can edit or delete only your own profile.
 
-The last entry in the dropdown, **Management**, is a built-in account for
+Near the end of the dropdown, **Management** is a built-in account for
 running the site. It is the only one that can add, edit and delete sports,
 sponsors, recruiters and rewards; athletes can only view those lists.
 Management has no athlete profile, so it cannot post, log workouts or use
 the other athlete pages.
 
-**Admin (full access)**, below Management, can do everything. It manages
+**Admin (full access)**, the last entry, can do everything. It manages
 the shared lists like Management, and its **Acting as** dropdown lets it
 step into any athlete's account to add, edit or delete their records.
 
@@ -69,7 +97,7 @@ step into any athlete's account to add, edit or delete their records.
 
 | Page | What you can do |
 |---|---|
-| Athletes | search and filter athletes; edit or delete your own profile (and sports); recruiter interest |
+| Athletes | search and filter athletes; edit or delete your own profile (and sports); view, update and delete your recruiter interest |
 | Achievements | search by title, filter by date; add, edit and delete your achievements |
 | Activities | search and filter by sport; organize activities; join one; organizers manage the roster and award points for attendance |
 | Workouts | log, edit and delete your workouts |
@@ -87,8 +115,10 @@ step into any athlete's account to add, edit or delete their records.
 .venv\Scripts\python.exe -m unittest tests.test_assigned_services
 ```
 
+On macOS or Linux: `.venv/bin/python -m unittest tests.test_assigned_services`
+
 The tests patch the service layer and never touch a real database, so they
-run without MySQL. They cover every service, render all nine pages, and
+run without MySQL. They cover every service, render all eleven pages, and
 check that switching the logged-in athlete changes what can be managed.
 
 ## Layout
