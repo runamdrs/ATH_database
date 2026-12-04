@@ -5,6 +5,7 @@ from db.database import (
     insert_recruiter_interest, update_recruiter_interest, delete_recruiter_interest,
 )
 from services.delete_summary import describe_related
+from services.ownership import check_owner
 
 # The order a recruitment usually moves through. These are the values
 # already in the data; Status is a plain VARCHAR, so the list lives here.
@@ -58,8 +59,9 @@ def check_interest_input(recruiter_id, athlete_id, status, notes):
 
 
 def express_interest(recruiter_id, athlete_id, notes):
-    """Record a recruiter's interest in an athlete. It always starts as
-    'Interested', dated today. Returns (success, message)."""
+    """Record a recruiter's interest in the current user (athlete_id).
+    It always starts as 'Interested', dated today.
+    Returns (success, message)."""
     status = INTEREST_STATUSES[0]
     error, (notes,) = check_interest_input(recruiter_id, athlete_id, status, notes)
     if error:
@@ -80,9 +82,17 @@ def express_interest(recruiter_id, athlete_id, notes):
 
 
 def edit_interest(recruiter_id, athlete_id, status, notes):
-    """Validate the input, then update the status and notes.
+    """Validate the input, then update the status and notes. athlete_id
+    is the current user, who must own the interest.
     Returns (success, message)."""
     error, (notes,) = check_interest_input(recruiter_id, athlete_id, status, notes)
+    if error:
+        return False, error
+    # AthleteID is half of this table's primary key, so the lookup is
+    # already the current user's row. The check stays so the rule is
+    # written here in the same words as every other owned record.
+    error = check_owner(get_recruiter_interest(recruiter_id, athlete_id),
+                        athlete_id, "recruiter interest", "recruiter interest")
     if error:
         return False, error
 
@@ -99,8 +109,14 @@ def edit_interest(recruiter_id, athlete_id, status, notes):
 
 
 def remove_interest(recruiter_id, athlete_id):
-    """Withdraw the recruiter's interest. Nothing references it, so
-    nothing else goes with it. Returns (success, message)."""
+    """Withdraw the recruiter's interest, if the current user
+    (athlete_id) owns it. Nothing references it, so nothing else goes
+    with it. Returns (success, message)."""
+    error = check_owner(get_recruiter_interest(recruiter_id, athlete_id),
+                        athlete_id, "recruiter interest", "recruiter interest")
+    if error:
+        return False, error
+
     try:
         deleted = delete_recruiter_interest(recruiter_id, athlete_id)
     except mysql.connector.Error as e:

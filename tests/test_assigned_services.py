@@ -598,16 +598,37 @@ class RecruiterInterestTests(unittest.TestCase):
         )
 
     def test_status_must_be_one_of_the_known_values(self):
+        interest = {"RecruiterID": 2, "AthleteID": 7, "Status": "Interested"}
+        # An invalid status is refused before anything is looked up.
         self.assertEqual(
             recruiter_interest_service.edit_interest(2, 7, "Hired", ""),
             (False, "Please choose a valid status."),
         )
-        with patch("services.recruiter_interest_service.update_recruiter_interest",
+        with patch("services.recruiter_interest_service.get_recruiter_interest",
+                   return_value=interest), \
+             patch("services.recruiter_interest_service.update_recruiter_interest",
                    return_value=0):
             self.assertEqual(
                 recruiter_interest_service.edit_interest(2, 7, "Contacted", ""),
                 (False, "No matching recruiter interest found."),
             )
+
+    def test_only_your_own_recruiter_interest_can_be_changed(self):
+        # The interest is about athlete 8, but athlete 7 is signed in.
+        interest = {"RecruiterID": 2, "AthleteID": 8, "Status": "Interested"}
+        with patch("services.recruiter_interest_service.get_recruiter_interest",
+                   return_value=interest), \
+             patch("services.recruiter_interest_service.update_recruiter_interest") as update, \
+             patch("services.recruiter_interest_service.delete_recruiter_interest") as delete:
+            edited = recruiter_interest_service.edit_interest(2, 7, "Contacted", "")
+            removed = recruiter_interest_service.remove_interest(2, 7)
+
+        self.assertEqual(
+            edited, (False, "You can only change your own recruiter interest."))
+        self.assertEqual(
+            removed, (False, "You can only change your own recruiter interest."))
+        update.assert_not_called()
+        delete.assert_not_called()
 
     def test_withdrawing_interest_is_one_bound_statement(self):
         connection = RecordingConnection()
