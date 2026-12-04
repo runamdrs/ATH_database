@@ -100,17 +100,10 @@ services/*_service.py       validation, business rules, user-facing messages
 services/delete_summary.py  turns delete counts into a sentence
 services/ownership.py       check_owner(): users may only change their own records
 db/database.py              every SQL statement in the project
-sql/                        the create-and-populate script, plus one-off scripts
+sql/                        the script that creates and populates the database
 tests/                      the test suite
 ```
 
 Three layers, strictly: the UI never writes SQL, the services never open a
 connection, and `db/database.py` is the only file that talks to MySQL. Imports
 name their package — `from db.database import ...`, `from services.x import ...`.
-
-## Contributing
-
-Read [AGENTS.md](AGENTS.md) before changing any code. It is the house style:
-the layering above, how deletes remove child records first inside one
-transaction, the exact wording of user-facing messages, and the Add/Manage
-layout every page follows.
