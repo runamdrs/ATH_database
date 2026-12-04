@@ -469,7 +469,7 @@ Conventions:
 - **AUTO_INCREMENT: fixed on 2026-11-23, do not undo.** Every table with a
   single-column primary key now has it, so every Add form works. Getting
   there meant dropping ten foreign keys, altering the columns and adding the
-  constraints back — `sql/fix_auto_increment.sql`, which has now been run in
+  constraints back — a one-off migration, which has now been run in
   full. The three junction tables (`activity_participant`, `athlete_sport`,
   `recruiter_athlete`) deliberately have none: their keys are composite and
   both halves come from the dropdowns.
