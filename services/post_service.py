@@ -1,8 +1,10 @@
 import mysql.connector
 
 from db.database import (
-    get_all_posts, get_comments_for_post, get_comment_by_id,
-    insert_post, insert_comment, update_comment, delete_comment,
+    get_all_posts, get_posts_for_athlete, get_post_by_id,
+    get_comments_for_post, get_comment_by_id,
+    insert_post, update_post, delete_post,
+    insert_comment, update_comment, delete_comment,
 )
 from services.delete_summary import describe_related
 from services.ownership import check_owner
@@ -58,6 +60,57 @@ def add_post(athlete_id, content, media_url):
         return False, f"Could not add post: {e.msg}"
 
     return True, "Added post."
+
+
+def get_my_post_options(athlete_id):
+    """Map PostID -> "first words" for the manage form's dropdown,
+    limited to the current user's own posts."""
+    return {p["PostID"]: p["Content"][:60] for p in get_posts_for_athlete(athlete_id)}
+
+
+def get_post_details(post_id):
+    """Return one post's current values (to pre-fill the update form)."""
+    return get_post_by_id(post_id)
+
+
+def edit_post(post_id, athlete_id, content, media_url):
+    """Validate the input, then update the post. athlete_id is the
+    current user, who must have written it. Returns (success, message)."""
+    error, (content, media_url) = check_post_input(athlete_id, content, media_url)
+    if error:
+        return False, error
+    error = check_owner(get_post_by_id(post_id), athlete_id, "post", "posts")
+    if error:
+        return False, error
+
+    # post has no UNIQUE column and the author does not change here, so
+    # no IntegrityError can come back - only the general branch is needed.
+    try:
+        updated = update_post(post_id, content, media_url)
+    except mysql.connector.Error as e:
+        return False, f"Could not update post: {e.msg}"
+
+    if updated == 0:
+        return False, "No matching post found."
+    return True, "Updated post."
+
+
+def remove_post(post_id, athlete_id):
+    """Delete the post, if the current user (athlete_id) wrote it. The
+    comments other athletes left on it go with it.
+    Returns (success, message)."""
+    error = check_owner(get_post_by_id(post_id), athlete_id, "post", "posts")
+    if error:
+        return False, error
+
+    try:
+        deleted = delete_post(post_id)
+    except mysql.connector.Error as e:
+        return False, f"Could not delete post: {e.msg}"
+
+    if deleted["post"] == 0:
+        return False, "No matching post found."
+    return True, "Deleted post." + describe_related(deleted, "post")
 
 
 def get_comment_options(post_id, athlete_id):

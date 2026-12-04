@@ -1,7 +1,8 @@
 import mysql.connector
 
 from db.database import (
-    get_all_athletes, get_athlete_by_id, get_sport_ids_for_athlete,
+    get_all_athletes, get_athlete_by_id, get_portfolio,
+    get_sport_ids_for_athlete,
     insert_athlete, update_athlete, delete_athlete,
 )
 from services.delete_summary import describe_related
@@ -41,6 +42,14 @@ def get_athlete_options():
 def get_athlete_details(athlete_id):
     """Return one athlete's current values (to pre-fill the update form)."""
     return get_athlete_by_id(athlete_id)
+
+
+def get_portfolio_summary(athlete_id):
+    """Return one athlete's row from the athlete_portfolio view: how
+    many sports, achievements, completed workouts, training minutes,
+    activities attended and points they have. Returns None when the
+    athlete no longer exists."""
+    return get_portfolio(athlete_id)
 
 
 def find_athlete_id(username):

@@ -86,8 +86,8 @@ is logged in straight away. You can edit or delete only your own profile.
 Near the end of the dropdown, **Management** is a built-in account for
 running the site. It is the only one that can add, edit and delete sports,
 sponsors, recruiters and rewards; athletes can only view those lists.
-Management has no athlete profile, so it cannot post, log workouts or use
-the other athlete pages.
+Management also approves reward redemptions. It has no athlete profile, so
+it cannot post, log workouts or use the other athlete pages.
 
 **Admin (full access)**, the last entry, can do everything. It manages
 the shared lists like Management, and its **Acting as** dropdown lets it
@@ -97,7 +97,7 @@ step into any athlete's account to add, edit or delete their records.
 
 | Page | What you can do |
 |---|---|
-| Athletes | search and filter athletes; edit or delete your own profile (and sports); view, update and delete your recruiter interest |
+| Athletes | search and filter athletes; see your own portfolio totals; edit or delete your own profile (and sports); view, update and delete your recruiter interest |
 | Achievements | search by title, filter by date; add, edit and delete your achievements |
 | Activities | search and filter by sport; organize activities; join one; organizers manage the roster and award points for attendance |
 | Workouts | log, edit and delete your workouts |
@@ -106,8 +106,8 @@ step into any athlete's account to add, edit or delete their records.
 | Sponsors | the sponsor list; Management adds, edits and deletes sponsors |
 | Recruiters | the recruiter list; Management adds, edits and deletes recruiters |
 | Rewards | the sponsor rewards; Management adds, edits and deletes rewards |
-| Posts | post as yourself; comment on any post; edit and delete your comments |
-| Reward Redemptions | see which rewards your points qualify you for and request one |
+| Posts | post as yourself; edit and delete your own posts (the comments on them go too); comment on any post; edit and delete your comments |
+| Reward Redemptions | see which rewards your points qualify you for and redeem one, which spends the points and the stock; Management approves the request |
 
 ## Tests
 

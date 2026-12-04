@@ -2,7 +2,8 @@ import streamlit as st
 
 from services.athlete_service import (
     search_athletes, get_skill_levels, get_athlete_options, get_athlete_details,
-    get_athlete_sport_ids, find_athlete_id, add_athlete, edit_athlete, remove_athlete,
+    get_portfolio_summary, get_athlete_sport_ids, find_athlete_id,
+    add_athlete, edit_athlete, remove_athlete,
     SKILL_LEVELS,
 )
 from services.achievement_service import (
@@ -43,6 +44,7 @@ from services.reward_service import (
 )
 from services.post_service import (
     list_posts, get_post_options, list_comments, add_post,
+    get_my_post_options, get_post_details, edit_post, remove_post,
     get_comment_options, get_comment_details,
     add_comment, edit_comment, remove_comment,
 )
@@ -52,6 +54,7 @@ from services.point_service import (
 )
 from services.reward_redemption_service import (
     list_redemptions, list_rewards_for_athlete, redeem_reward,
+    get_redemption_options, change_redemption_status, REDEMPTION_STATUSES,
 )
 
 
@@ -178,10 +181,12 @@ def main():
     # log in as there is nothing to show (and no content can exist yet).
     if current_id is None and section not in (
         "Athletes", "Sports", "Sponsors", "Recruiters", "Rewards",
+        "Reward Redemptions",
     ):
         if is_manager:
-            st.info("Management looks after Sports, Sponsors, Recruiters and "
-                    "Rewards. Log in as an athlete to use this page.")
+            st.info("Management looks after Sports, Sponsors, Recruiters, "
+                    "Rewards and Reward Redemptions. Log in as an athlete "
+                    "to use this page.")
         else:
             st.info("Log in from the sidebar first: create a profile there to start.")
         return
@@ -196,6 +201,33 @@ def main():
 
         st.dataframe(results)
         st.write(f"{len(results)} athlete(s) found.")
+
+        st.subheader("My Portfolio")
+        # athlete_portfolio is a VIEW: the counting across athlete_sport,
+        # achievement, workout, activity_participant and activity_point is
+        # defined once in the database, and this page just reads the row.
+        portfolio = get_portfolio_summary(current_id) if current_id else None
+
+        if current_id is None:
+            st.info("The Management account has no athlete profile.")
+        elif portfolio is None:
+            st.info("No portfolio to show yet.")
+        else:
+            sports_column, training_column, points_column = st.columns(3)
+            sports_column.metric("Sports", int(portfolio["SportCount"]))
+            sports_column.metric("Achievements", int(portfolio["AchievementCount"]))
+            training_column.metric("Completed workouts",
+                                   int(portfolio["CompletedWorkouts"]))
+            training_column.metric("Training minutes",
+                                   int(portfolio["TotalTrainingMinutes"]))
+            points_column.metric("Activities attended",
+                                 int(portfolio["ActivitiesAttended"]))
+            points_column.metric("Activity points",
+                                 int(portfolio["TotalActivityPoints"]))
+            st.caption(
+                "Read from the athlete_portfolio view, so these totals stay "
+                "in step with the tables underneath them."
+            )
 
         # New profiles are created from the sidebar (sign-up), so this page
         # only browses athletes and manages the logged-in athlete's own.
@@ -1108,6 +1140,51 @@ def main():
         if submitted:
             show_result(*add_post(current_id, content, media_url))
 
+        st.subheader("Manage My Posts")
+        # The radio sits outside the form so the form re-renders when it changes.
+        post_mode = st.radio("Action", ["Update", "Delete"], horizontal=True,
+                             key="post_mode")
+        # Only the logged-in athlete's own posts are offered here.
+        my_post_options = get_my_post_options(current_id)
+
+        if not my_post_options:
+            st.info("You have no posts yet.")
+        else:
+            my_post_id = st.selectbox(
+                "My post",
+                options=list(my_post_options),
+                format_func=lambda post_id: my_post_options[post_id],
+                key="manage_post_id",
+            )
+            current_post = get_post_details(my_post_id)
+
+            with st.form("manage_post"):
+                if post_mode == "Update":
+                    # The ID in each key gives every post fresh, pre-filled boxes.
+                    new_content = st.text_area(
+                        "Content", value=current_post["Content"],
+                        key=f"post_content_{my_post_id}")
+                    new_media_url = st.text_input(
+                        "Media URL (optional)",
+                        value=current_post["MediaURL"] or "",
+                        key=f"post_media_{my_post_id}")
+                else:
+                    # comment.PostID points at this row, so the comments
+                    # on the post are deleted with it.
+                    st.warning("Deleting this post also deletes the comments "
+                               "left on it.")
+                    confirm_post = st.checkbox("Confirm deletion")
+                submitted = st.form_submit_button(post_mode)
+
+            if submitted:
+                if post_mode == "Update":
+                    show_result(*edit_post(my_post_id, current_id,
+                                           new_content, new_media_url))
+                elif not confirm_post:
+                    st.warning("Please confirm deletion.")
+                else:
+                    show_result(*remove_post(my_post_id, current_id))
+
         st.subheader("Comments")
         post_options = get_post_options()   # {PostID: "Author: first words"}
 
@@ -1173,35 +1250,78 @@ def main():
         redemptions = list_redemptions()
         st.dataframe(redemptions)
 
-        # Eligibility and redemption are for the logged-in athlete only.
-        rewards = list_rewards_for_athlete(current_id)
-        st.subheader("My Reward Eligibility")
-        st.dataframe(rewards)
-        st.caption(
-            "Eligibility checks points, stock, and expiration. Submitting a "
-            "request does not deduct points or reduce reward availability."
-        )
+        if is_manager:
+            st.subheader("Approve Redemptions")
+            # Management runs the sponsor's side of this. The points and
+            # the stock were spent when the athlete redeemed, so only the
+            # Status moves here.
+            redemption_options = get_redemption_options()
 
-        eligible_rewards = [
-            reward for reward in rewards if reward["IsEligible"]
-        ]
-        if eligible_rewards:
-            reward_options = {
-                reward["RewardID"]: (
-                    f'{reward["Description"]} — {reward["PointsRequired"]} '
-                    f'points (sponsored by {reward["Sponsor"]})'
+            if not redemption_options:
+                st.info("No redemptions to approve.")
+            else:
+                # Outside the form so the status box follows the choice.
+                redemption_id = st.selectbox(
+                    "Redemption",
+                    options=list(redemption_options),
+                    format_func=lambda value: redemption_options[value],
+                    key="manage_redemption_id",
                 )
-                for reward in eligible_rewards
-            }
-            with st.form("redeem_reward"):
-                reward_id = st.selectbox(
-                    "Eligible reward",
-                    options=list(reward_options),
-                    format_func=lambda value: reward_options[value],
+                current_status = next(
+                    (r["Status"] for r in redemptions
+                     if r["RedemptionID"] == redemption_id),
+                    REDEMPTION_STATUSES[0],
                 )
-                submitted = st.form_submit_button("Request Redemption")
 
-            if submitted:
-                show_result(*redeem_reward(current_id, reward_id))
+                with st.form("manage_redemption"):
+                    # The ID in the key gives every redemption a fresh box,
+                    # starting on the status it already has.
+                    new_status = st.selectbox(
+                        "Status",
+                        REDEMPTION_STATUSES,
+                        index=REDEMPTION_STATUSES.index(current_status)
+                        if current_status in REDEMPTION_STATUSES else 0,
+                        key=f"redemption_status_{redemption_id}",
+                    )
+                    submitted = st.form_submit_button("Update")
+
+                if submitted:
+                    show_result(*change_redemption_status(redemption_id, new_status))
+
+        if current_id is None:
+            st.info("The Management account has no athlete profile, so it has "
+                    "no points to spend.")
         else:
-            st.info("You have no currently eligible rewards.")
+            # Eligibility and redeeming are for the logged-in athlete only.
+            rewards = list_rewards_for_athlete(current_id)
+            st.subheader("My Reward Eligibility")
+            st.dataframe(rewards)
+            st.caption(
+                "Eligibility checks points, stock, and expiration. Redeeming "
+                "spends the points and takes one off the reward's availability, "
+                "both in the same transaction as the redemption itself."
+            )
+
+            eligible_rewards = [
+                reward for reward in rewards if reward["IsEligible"]
+            ]
+            if eligible_rewards:
+                reward_options = {
+                    reward["RewardID"]: (
+                        f'{reward["Description"]} — {reward["PointsRequired"]} '
+                        f'points (sponsored by {reward["Sponsor"]})'
+                    )
+                    for reward in eligible_rewards
+                }
+                with st.form("redeem_reward"):
+                    reward_id = st.selectbox(
+                        "Eligible reward",
+                        options=list(reward_options),
+                        format_func=lambda value: reward_options[value],
+                    )
+                    submitted = st.form_submit_button("Redeem")
+
+                if submitted:
+                    show_result(*redeem_reward(current_id, reward_id))
+            else:
+                st.info("You have no currently eligible rewards.")

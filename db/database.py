@@ -101,6 +101,25 @@ def get_all_athletes():
     )
 
 
+def get_portfolio(athlete_id):
+    """One athlete's row from the athlete_portfolio VIEW.
+
+    The view does the counting across athlete_sport, achievement,
+    workout, activity_participant and activity_point, so the summary is
+    defined once in the database instead of in five queries here."""
+    rows = run_select(
+        """
+        SELECT AthleteID, Name, Username, Location, SkillLevel,
+               SportCount, AchievementCount, CompletedWorkouts,
+               TotalTrainingMinutes, ActivitiesAttended, TotalActivityPoints
+        FROM athlete_portfolio
+        WHERE AthleteID = %s
+        """,
+        (athlete_id,)
+    )
+    return rows[0] if rows else None
+
+
 def get_all_achievements():
     # JOIN athlete so the table shows who earned it, not just an ID.
     return run_select(
@@ -262,6 +281,20 @@ def get_all_posts():
     )
 
 
+def get_posts_for_athlete(athlete_id):
+    """One athlete's own posts, newest first. The browse table above
+    shows everyone's; this is what the manage picker offers."""
+    return run_select(
+        """
+        SELECT PostID, Content, DateCreated
+        FROM post
+        WHERE AthleteID = %s
+        ORDER BY DateCreated DESC, PostID DESC
+        """,
+        (athlete_id,)
+    )
+
+
 def get_all_points():
     # LEFT JOIN because a points record may come from an activity, a
     # workout, or neither (a manual award), so both IDs can be NULL.
@@ -392,6 +425,18 @@ def get_point_by_id(point_id):
         WHERE PointTransactionID = %s
         """,
         (point_id,)
+    )
+    return rows[0] if rows else None
+
+
+def get_post_by_id(post_id):
+    rows = run_select(
+        """
+        SELECT PostID, AthleteID, Content, MediaURL, DateCreated
+        FROM post
+        WHERE PostID = %s
+        """,
+        (post_id,)
     )
     return rows[0] if rows else None
 
@@ -829,29 +874,102 @@ def delete_recruiter(recruiter_id):
     ])
 
 
-def insert_eligible_redemption(athlete_id, reward_id):
+def redeem_eligible_reward(athlete_id, reward_id):
+    """Redeem a reward and pay for it, as ONE transaction: the
+    reward_redemption row, a negative activity_point row for the points
+    it costs, and one off the reward's Availability.
+
+    Returns {} when the reward was not eligible at this moment, in
+    which case nothing at all was written; otherwise the usual
+    {table: rows affected} dict.
+
+    This is the one write that opens the connection itself instead of
+    handing run_write_many() a fixed list, because of the decision in
+    the middle: the guarded INSERT is what proves the athlete still has
+    the points and the reward is still in stock and unexpired, and when
+    it matches no row the spending must not happen either."""
+    connection = get_connection()
+    try:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO reward_redemption
+                    (AthleteID, RewardID, RedemptionDate, Status)
+                SELECT %s, r.RewardID, CURDATE(), 'Pending'
+                FROM reward r
+                WHERE r.RewardID = %s
+                  AND r.Availability > 0
+                  AND r.ExpirationDate >= CURDATE()
+                  AND r.PointsRequired <= COALESCE(
+                      (SELECT SUM(ap.PointsEarned)
+                       FROM activity_point ap
+                       WHERE ap.AthleteID = %s),
+                      0
+                  )
+                  AND EXISTS (
+                      SELECT 1
+                      FROM athlete a
+                      WHERE a.AthleteID = %s
+                  )
+                """,
+                (athlete_id, reward_id, athlete_id, athlete_id),
+            )
+            if cursor.rowcount == 0:
+                connection.rollback()
+                return {}
+            affected = {"reward_redemption": cursor.rowcount}
+
+            # What it costs, written as a negative points record, so the
+            # balance stays SUM(PointsEarned) and the spend shows up in
+            # the athlete's points history like everything else.
+            # activity_point.Reason is VARCHAR(150) and reward.Description
+            # is VARCHAR(255), so the text is cut to fit here rather than
+            # being rejected by MySQL.
+            cursor.execute(
+                """
+                INSERT INTO activity_point
+                    (AthleteID, ActivityID, WorkoutID, PointsEarned,
+                     Reason, DateEarned)
+                SELECT %s, NULL, NULL, -r.PointsRequired,
+                       LEFT(CONCAT('Redeemed: ', r.Description), 150), NOW()
+                FROM reward r
+                WHERE r.RewardID = %s
+                """,
+                (athlete_id, reward_id),
+            )
+            affected["activity_point"] = cursor.rowcount
+
+            # One fewer left. The INSERT above already proved
+            # Availability > 0, inside this same transaction.
+            cursor.execute(
+                """
+                UPDATE reward
+                SET Availability = Availability - 1
+                WHERE RewardID = %s AND Availability > 0
+                """,
+                (reward_id,),
+            )
+            affected["reward"] = cursor.rowcount
+
+            connection.commit()
+            return affected
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            cursor.close()
+    finally:
+        connection.close()
+
+
+def update_redemption_status(redemption_id, status):
+    """Move a redemption along the sponsor's workflow. The points and
+    the stock were spent when it was requested, so only Status changes
+    here."""
     return run_write(
-        """
-        INSERT INTO reward_redemption
-            (AthleteID, RewardID, RedemptionDate, Status)
-        SELECT %s, r.RewardID, CURDATE(), 'Pending'
-        FROM reward r
-        WHERE r.RewardID = %s
-          AND r.Availability > 0
-          AND r.ExpirationDate >= CURDATE()
-          AND r.PointsRequired <= COALESCE(
-              (SELECT SUM(ap.PointsEarned)
-               FROM activity_point ap
-               WHERE ap.AthleteID = %s),
-              0
-          )
-          AND EXISTS (
-              SELECT 1
-              FROM athlete a
-              WHERE a.AthleteID = %s
-          )
-        """,
-        (athlete_id, reward_id, athlete_id, athlete_id),
+        "UPDATE reward_redemption SET Status = %s WHERE RedemptionID = %s",
+        (status, redemption_id)
     )
 
 
@@ -1015,6 +1133,28 @@ def insert_post(athlete_id, content, media_url):
         """,
         (athlete_id, content, media_url)
     )
+
+
+def update_post(post_id, content, media_url):
+    # Only what the author typed can change: the author and the
+    # DateCreated stay as they were.
+    return run_write(
+        "UPDATE post SET Content = %s, MediaURL = %s WHERE PostID = %s",
+        (content, media_url, post_id)
+    )
+
+
+def delete_post(post_id):
+    """Delete a post along with the comments written on it.
+
+    comment.PostID has no ON DELETE CASCADE, so the comments have to go
+    first or the DELETE would fail on the foreign key. Both statements
+    share one transaction, so a post can never lose its comments
+    without being deleted itself."""
+    return run_write_many([
+        ("comment", "DELETE FROM comment WHERE PostID = %s", (post_id,)),
+        ("post", "DELETE FROM post WHERE PostID = %s", (post_id,)),
+    ])
 
 
 def insert_comment(athlete_id, post_id, text):

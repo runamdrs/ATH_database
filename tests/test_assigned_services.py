@@ -196,28 +196,71 @@ class ServiceTests(unittest.TestCase):
             "services.reward_redemption_service.get_rewards_for_athlete",
             return_value=[{"RewardID": 4, "IsEligible": 0}],
         ), patch(
-            "services.reward_redemption_service.insert_eligible_redemption"
-        ) as insert:
+            "services.reward_redemption_service.redeem_eligible_reward"
+        ) as redeem:
             result = reward_redemption_service.redeem_reward(2, 4)
 
         self.assertFalse(result[0])
         self.assertIn("not eligible", result[1])
-        insert.assert_not_called()
+        redeem.assert_not_called()
 
     def test_eligible_redemption_is_inserted_with_bound_values(self):
         with patch(
             "services.reward_redemption_service.get_rewards_for_athlete",
             return_value=[{"RewardID": 4, "IsEligible": 1}],
         ), patch(
-            "services.reward_redemption_service.insert_eligible_redemption",
-            return_value=1,
-        ) as insert:
+            "services.reward_redemption_service.redeem_eligible_reward",
+            return_value={"reward_redemption": 1, "activity_point": 1, "reward": 1},
+        ) as redeem:
             result = reward_redemption_service.redeem_reward(2, 4)
 
+        self.assertTrue(result[0])
+        self.assertIn("points came off the balance", result[1])
+        redeem.assert_called_once_with(2, 4)
+
+    def test_redeeming_spends_points_and_stock_in_one_transaction(self):
+        connection = RecordingConnection()
+        with patch("db.database.get_connection", return_value=connection):
+            affected = database.redeem_eligible_reward(2, 4)
+
+        statements = [query for query, _ in connection.statements]
+        self.assertEqual(len(statements), 3)
+        self.assertIn("INSERT INTO reward_redemption", statements[0])
+        # The points are spent as a negative activity_point row, so the
+        # balance is still SUM(PointsEarned).
+        self.assertIn("INSERT INTO activity_point", statements[1])
+        self.assertIn("-r.PointsRequired", statements[1])
+        self.assertIn("Availability = Availability - 1", statements[2])
+        self.assertTrue(connection.committed)
+        self.assertFalse(connection.rolled_back)
         self.assertEqual(
-            result, (True, "Redemption request submitted with Pending status.")
+            affected,
+            {"reward_redemption": 1, "activity_point": 1, "reward": 1},
         )
-        insert.assert_called_once_with(2, 4)
+
+    def test_an_ineligible_reward_spends_nothing(self):
+        # rowcount 0: the guarded INSERT matched no reward, so the
+        # points and the stock must be left alone.
+        connection = RecordingConnection(rowcount=0)
+        with patch("db.database.get_connection", return_value=connection):
+            affected = database.redeem_eligible_reward(2, 4)
+
+        self.assertEqual(affected, {})
+        self.assertEqual(len(connection.statements), 1)
+        self.assertTrue(connection.rolled_back)
+        self.assertFalse(connection.committed)
+
+    def test_management_moves_a_redemption_along_without_spending_again(self):
+        with patch("services.reward_redemption_service.update_redemption_status",
+                   return_value=1) as update:
+            result = reward_redemption_service.change_redemption_status(3, "Approved")
+        self.assertEqual(result, (True, "Redemption marked Approved."))
+        update.assert_called_once_with(3, "Approved")
+
+        with patch("services.reward_redemption_service.update_redemption_status")                 as update:
+            result = reward_redemption_service.change_redemption_status(3, "Cancelled")
+        self.assertEqual(result, (False, "Please choose a valid status."))
+        update.assert_not_called()
 
     def test_run_write_commits_and_closes_resources(self):
         class FakeCursor:
@@ -250,11 +293,11 @@ class ServiceTests(unittest.TestCase):
 
         connection = FakeConnection()
         with patch("db.database.get_connection", return_value=connection):
-            result = database.insert_eligible_redemption(2, 4)
+            result = database.insert_post(2, "Hello", None)
 
         self.assertEqual(result, 1)
         self.assertIn("%s", connection.fake_cursor.query)
-        self.assertEqual(connection.fake_cursor.params, (2, 4, 2, 2))
+        self.assertEqual(connection.fake_cursor.params, (2, "Hello", None))
         self.assertTrue(connection.committed)
         self.assertTrue(connection.fake_cursor.closed)
         self.assertTrue(connection.closed)
@@ -290,7 +333,7 @@ class ServiceTests(unittest.TestCase):
         connection = FakeConnection()
         with patch("db.database.get_connection", return_value=connection):
             with self.assertRaisesRegex(RuntimeError, "write failed"):
-                database.insert_eligible_redemption(2, 4)
+                database.insert_post(2, "Hello", None)
 
         self.assertTrue(connection.rolled_back)
         self.assertTrue(connection.fake_cursor.closed)
@@ -781,6 +824,54 @@ class PostTests(unittest.TestCase):
         # Text is trimmed and an empty optional URL is stored as NULL.
         insert_post.assert_called_once_with(1, "Great run!", None)
 
+    def test_only_your_own_posts_are_offered_and_changed(self):
+        mine = {"PostID": 1, "AthleteID": 1, "Content": "Mine",
+                "MediaURL": None}
+        theirs = {"PostID": 2, "AthleteID": 8, "Content": "Theirs",
+                  "MediaURL": None}
+
+        with patch("services.post_service.get_posts_for_athlete",
+                   return_value=[mine]):
+            self.assertEqual(post_service.get_my_post_options(1), {1: "Mine"})
+
+        # Athlete 1 is signed in, but post 2 belongs to athlete 8.
+        with patch("services.post_service.get_post_by_id", return_value=theirs),              patch("services.post_service.update_post") as update,              patch("services.post_service.delete_post") as delete:
+            edited = post_service.edit_post(2, 1, "Hacked", "")
+            removed = post_service.remove_post(2, 1)
+
+        self.assertEqual(edited, (False, "You can only change your own posts."))
+        self.assertEqual(removed, (False, "You can only change your own posts."))
+        update.assert_not_called()
+        delete.assert_not_called()
+
+    def test_editing_your_own_post_trims_and_saves_it(self):
+        mine = {"PostID": 1, "AthleteID": 1, "Content": "Mine", "MediaURL": None}
+        self.assertEqual(post_service.edit_post(1, 1, "   ", ""),
+                         (False, "Post content is required."))
+        with patch("services.post_service.get_post_by_id", return_value=mine),              patch("services.post_service.update_post", return_value=1) as update:
+            result = post_service.edit_post(1, 1, "  Edited!  ", "  ")
+        self.assertEqual(result, (True, "Updated post."))
+        # Same cleaning as adding: trimmed text, blank URL stored as NULL.
+        update.assert_called_once_with(1, "Edited!", None)
+
+    def test_deleting_a_post_says_how_many_comments_went_with_it(self):
+        mine = {"PostID": 1, "AthleteID": 1, "Content": "Mine", "MediaURL": None}
+        with patch("services.post_service.get_post_by_id", return_value=mine),              patch("services.post_service.delete_post",
+                   return_value={"comment": 3, "post": 1}):
+            result = post_service.remove_post(1, 1)
+        self.assertEqual(result, (True, "Deleted post. Also deleted 3 comments."))
+
+    def test_deleting_a_post_removes_its_comments_first(self):
+        connection = RecordingConnection()
+        with patch("db.database.get_connection", return_value=connection):
+            database.delete_post(7)
+        # comment.PostID has no ON DELETE CASCADE, so the children go
+        # first, in the same transaction.
+        self.assertEqual(connection.tables(), ["comment", "post"])
+        self.assertEqual([params for _, params in connection.statements],
+                         [(7,), (7,)])
+        self.assertTrue(connection.committed)
+
     def test_comment_edit_and_delete(self):
         mine = {"CommentID": 1, "AthleteID": 1}
         self.assertEqual(post_service.edit_comment(1, 1, "  "),
@@ -909,6 +1000,13 @@ class StreamlitPageTests(unittest.TestCase):
             "AthletePoints": 20,
             "IsEligible": 1,
         }
+        portfolio = {
+            "AthleteID": 1, "Name": "Test Athlete", "Username": "test",
+            "Location": None, "SkillLevel": "Beginner",
+            "SportCount": 1, "AchievementCount": 0, "CompletedWorkouts": 0,
+            "TotalTrainingMinutes": 0, "ActivitiesAttended": 1,
+            "TotalActivityPoints": 10,
+        }
         patches = [
             patch("services.athlete_service.get_all_athletes",
                   return_value=[athlete, other_athlete]),
@@ -930,6 +1028,10 @@ class StreamlitPageTests(unittest.TestCase):
                   return_value=interest),
             patch("services.post_service.get_comments_for_post", return_value=[comment]),
             patch("services.post_service.get_comment_by_id", return_value=comment),
+            patch("services.post_service.get_posts_for_athlete", return_value=[post]),
+            patch("services.post_service.get_post_by_id",
+                  return_value=dict(post, AthleteID=1)),
+            patch("services.athlete_service.get_portfolio", return_value=portfolio),
             # A fresh copy per call, like the database: get_activity_details
             # converts Time in place.
             patch("services.activity_service.get_activity_by_id",
@@ -993,6 +1095,7 @@ class StreamlitPageTests(unittest.TestCase):
                 (MANAGEMENT, "Recruiters", "recruiter_mode"),
                 (MANAGEMENT, "Rewards", "reward_mode"),
                 (1, "Points", "point_mode"), (1, "Posts", "comment_mode"),
+                (1, "Posts", "post_mode"),
                 (1, "Activities", "participant_mode"),
                 (1, "Athletes", "interest_mode"),
             ):

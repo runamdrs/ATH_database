@@ -3,8 +3,12 @@ import mysql.connector
 from db.database import (
     get_all_redemptions,
     get_rewards_for_athlete,
-    insert_eligible_redemption,
+    redeem_eligible_reward,
+    update_redemption_status,
 )
+
+# The sponsor's workflow, in the order a redemption moves through it.
+REDEMPTION_STATUSES = ["Pending", "Approved", "Completed"]
 
 
 def list_redemptions():
@@ -37,7 +41,7 @@ def redeem_reward(athlete_id, reward_id):
                 "Activity Points, the reward must be in stock, and it must "
                 "not be expired."
             )
-        if not insert_eligible_redemption(athlete_id, reward_id):
+        if not redeem_eligible_reward(athlete_id, reward_id):
             return False, (
                 "Eligibility changed before the redemption was saved. "
                 "Refresh the reward list and try again."
@@ -49,4 +53,35 @@ def redeem_reward(athlete_id, reward_id):
     except mysql.connector.Error as e:
         return False, f"Could not save redemption: {e.msg}"
 
-    return True, "Redemption request submitted with Pending status."
+    return True, (
+        "Redeemed. The points came off the balance and the reward has one "
+        "fewer left. The request stays Pending until the sponsor approves it."
+    )
+
+
+def get_redemption_options():
+    """Map RedemptionID -> "Athlete - reward (Status)" for the dropdown
+    management uses to move a redemption along."""
+    return {
+        r["RedemptionID"]: f'{r["Athlete"]} - {r["Reward"]} ({r["Status"]})'
+        for r in get_all_redemptions()
+    }
+
+
+def change_redemption_status(redemption_id, status):
+    """Management approves a redemption, or marks it fulfilled. The
+    points and the stock were spent when the athlete requested it, so
+    nothing else moves here. Returns (success, message)."""
+    if not redemption_id:
+        return False, "Please choose a redemption."
+    if status not in REDEMPTION_STATUSES:
+        return False, "Please choose a valid status."
+
+    try:
+        updated = update_redemption_status(redemption_id, status)
+    except mysql.connector.Error as e:
+        return False, f"Could not update redemption: {e.msg}"
+
+    if updated == 0:
+        return False, "No matching redemption found."
+    return True, f"Redemption marked {status}."
